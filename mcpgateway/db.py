@@ -5043,7 +5043,8 @@ class A2AAgent(Base):
 
     # Status and metadata
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    reachable: Mapped[bool] = mapped_column(Boolean, default=True)
+    reachable: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True, default=None)
+    last_seen: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
     last_interaction: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

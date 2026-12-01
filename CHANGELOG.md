@@ -13,6 +13,8 @@
 
 - **CEL sandbox rebuild no longer races the per-call timeout.** After a runaway expression gets its worker killed, the replacement pool now starts and warms its workers before taking the next call, as the pool already did at startup. The first call after a kill no longer spends its own budget on process creation, which made the recovery test flaky on loaded CI runners. The warm-up runs outside the pool's state lock, so a slow rebuild never delays shutdown or a concurrent timeout. Killing a worker no longer lets the executor fork a replacement mid-shutdown, which could leave an orphaned worker that wedged interpreter exit.
 
+- **A2A agent `reachable` reports an observation** - The gateway sets `reachable` and the new `last_seen` field each time it calls an agent. Any HTTP response marks the agent reachable, including a non-200 and a JSON-RPC error. A transport failure marks it unreachable. A request that the outbound URL policy blocks changes nothing. A disabled agent reports `null` for both fields. `null` means no observation. Migration `c3e5a7b9d1f2` adds `last_seen` and sets `reachable` to `null` for existing agents, because the old default of `true` was never an observation. Clients that read `reachable` as a boolean must handle `null` (#7603).
+
 =======
 
 - **Admin UI encodes user fields in HTML fragments** - The user edit form encodes the full name, email, and update URL. Team member and join request messages encode member emails and error text.

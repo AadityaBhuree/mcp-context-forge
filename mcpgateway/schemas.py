@@ -7356,7 +7356,8 @@ class A2AAgentRead(BaseModelWithConfigDict):
     skills: Optional[List[Dict[str, Any]]] = Field(default=None, description="Skills the agent advertises; falls back to capabilities.skills for older agents")
     config: Dict[str, Any]
     enabled: bool
-    reachable: bool
+    reachable: Optional[bool] = Field(default=None, description="Last observed reachability. None means the gateway has made no observation.")
+    last_seen: Optional[datetime] = Field(default=None, description="When the gateway last observed the agent's reachability")
     created_at: datetime
     updated_at: datetime
     last_interaction: Optional[datetime]
