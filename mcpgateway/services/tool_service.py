@@ -8677,7 +8677,7 @@ class ToolService(BaseService):
             The created tool database object.
 
         Raises:
-            ToolNameConflictError: If a tool with the same name already exists.
+            ToolNameConflictError: If a tool with the same name belongs to another owner or team.
         """
         # Check if tool already exists for this agent
         tool_name = f"a2a_{agent.slug}"
@@ -8685,7 +8685,8 @@ class ToolService(BaseService):
         existing_tool = db.execute(existing_query).scalar_one_or_none()
 
         if existing_tool:
-            # Tool already exists, return it
+            if existing_tool.team_id != agent.team_id or existing_tool.owner_email != agent.owner_email:
+                raise ToolNameConflictError(tool_name, enabled=existing_tool.enabled, tool_id=existing_tool.id, visibility=existing_tool.visibility)
             return existing_tool
 
         # Create tool entry for the A2A agent
@@ -8771,19 +8772,24 @@ class ToolService(BaseService):
             modified_user_agent: User agent of modification request.
 
         Returns:
-            The updated tool, or None if no associated tool exists.
+            The updated or newly created tool.
         """
-        # Use the tool_id from the agent for efficient lookup
-        if not agent.tool_id:
-            logger.debug("No tool_id found for A2A agent %s, skipping tool update", agent.id)
-            return None
-
-        tool = db.get(DbTool, agent.tool_id)
+        tool = db.get(DbTool, agent.tool_id) if agent.tool_id else None
         if not tool:
-            logger.warning("Tool %s not found for A2A agent %s, resetting tool_id", agent.tool_id, agent.id)
-            agent.tool_id = None
+            if agent.tool_id:
+                logger.warning("Tool %s not found for A2A agent %s, creating a new tool", agent.tool_id, agent.id)
+            tool = await self.create_tool_from_a2a_agent(
+                db,
+                agent,
+                created_by=modified_by,
+                created_from_ip=modified_from_ip,
+                created_via=modified_via,
+                created_user_agent=modified_user_agent,
+            )
+            agent.tool = tool
             db.commit()
-            return None
+            db.refresh(agent)
+            return self.convert_tool_to_read(tool)
 
         # Normalize tags: if agent.tags contains dicts like {'id':..,'label':..},
         # extract the human-friendly label. If tags are already strings, keep them.

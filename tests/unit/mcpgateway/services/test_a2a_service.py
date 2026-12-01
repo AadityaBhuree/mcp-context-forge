@@ -36,6 +36,16 @@ from tests.helpers.admin_mocks import install_admin_user
 
 
 @pytest.fixture(autouse=True)
+def _stub_agent_tool_creation():
+    """Give registration a tool so tests that ignore tool creation still register."""
+    with (
+        patch("mcpgateway.services.tool_service.tool_service.create_tool_from_a2a_agent", AsyncMock(return_value=MagicMock(id="tool-1"))),
+        patch("mcpgateway.services.tool_service.tool_service.update_tool_from_a2a_agent", AsyncMock(return_value=None)),
+    ):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def mock_logging_services():
     """Mock structured_logger and audit_trail to prevent database writes during tests."""
     with (
@@ -220,10 +230,9 @@ class TestA2AAgentService:
             await service.register_agent(mock_db, sample_agent_create)
 
         # Verify
-        # add: 1 for agent, 1 for tool
-        assert mock_db.add.call_count == 2
-        # commit: 1 for agent (before tool creation), 1 for tool, 1 for tool association
-        assert mock_db.commit.call_count == 3
+        assert mock_db.add.call_count == 1
+        # commit: 1 for agent (before tool creation), 1 for tool association
+        assert mock_db.commit.call_count == 2
         assert service.convert_agent_to_read.called
 
     async def test_register_agent_encrypts_oauth_sensitive_values(self, service, mock_db):
@@ -1792,7 +1801,7 @@ class TestA2AAgentService:
 
         with patch("mcpgateway.services.a2a_service.get_for_update", return_value=None):
             with patch("mcpgateway.services.tool_service.tool_service") as tool_service:
-                tool_service.create_tool_from_a2a_agent = AsyncMock(return_value=None)
+                tool_service.create_tool_from_a2a_agent = AsyncMock(return_value=MagicMock(id="tool-1"))
                 service.convert_agent_to_read = MagicMock(return_value=MagicMock())
                 await service.register_agent(mock_db, agent_data, visibility="team", team_id="team-1")
 
@@ -1815,7 +1824,7 @@ class TestA2AAgentService:
 
         with patch("mcpgateway.services.a2a_service.get_for_update") as mock_get:
             with patch("mcpgateway.services.tool_service.tool_service") as tool_service:
-                tool_service.create_tool_from_a2a_agent = AsyncMock(return_value=None)
+                tool_service.create_tool_from_a2a_agent = AsyncMock(return_value=MagicMock(id="tool-1"))
                 service.convert_agent_to_read = MagicMock(return_value=MagicMock())
                 await service.register_agent(mock_db, agent_data, visibility="private")
 
@@ -2136,25 +2145,35 @@ class TestRegisterAgentEdgeCases:
         service.convert_agent_to_read.assert_called_once()
 
     async def test_register_tool_creation_fails(self, service, mock_db, agent_data, monkeypatch):
-        """Tool creation failure logs warning but agent registration succeeds."""
+        """A tool failure fails the registration, removes the agent, and writes the audit trail."""
         monkeypatch.setattr("mcpgateway.services.a2a_service.get_for_update", lambda *a, **kw: None)
         mock_db.add = MagicMock()
         mock_db.commit = MagicMock()
         mock_db.refresh = MagicMock()
+        stored_agent = MagicMock()
+        mock_db.get.return_value = stored_agent
 
-        # Cache invalidation succeeds
         dummy_cache = SimpleNamespace(invalidate_agents=AsyncMock())
         monkeypatch.setattr("mcpgateway.services.a2a_service._get_registry_cache", lambda: dummy_cache)
         monkeypatch.setattr("mcpgateway.cache.admin_stats_cache.admin_stats_cache", SimpleNamespace(invalidate_tags=AsyncMock()))
         monkeypatch.setattr("mcpgateway.cache.metrics_cache.metrics_cache", SimpleNamespace(invalidate=MagicMock()))
+        audit = MagicMock()
+        monkeypatch.setattr("mcpgateway.services.a2a_service.get_audit_trail_service", lambda: audit)
+        service.convert_agent_to_read = MagicMock(return_value=MagicMock())
 
-        # Tool creation raises
-        with patch("mcpgateway.services.tool_service.tool_service") as ts:
-            ts.create_tool_from_a2a_agent = AsyncMock(side_effect=Exception("tool fail"))
-            service.convert_agent_to_read = MagicMock(return_value=MagicMock())
-            await service.register_agent(mock_db, agent_data)
+        with patch("mcpgateway.services.tool_service.tool_service.create_tool_from_a2a_agent", AsyncMock(side_effect=Exception("tool fail"))):
+            with pytest.raises(A2AAgentError, match="tool could not be created"):
+                await service.register_agent(mock_db, agent_data, created_by="alice")
 
-        service.convert_agent_to_read.assert_called_once()
+        mock_db.delete.assert_called_once_with(stored_agent)
+        service.convert_agent_to_read.assert_not_called()
+        audit.log_action.assert_called_once()
+        kwargs = audit.log_action.call_args.kwargs
+        assert kwargs["success"] is False
+        assert kwargs["resource_type"] == "a2a_agent"
+        assert kwargs["user_id"] == "alice"
+        assert "tool fail" in kwargs["error_message"]
+        assert "db" not in kwargs
 
     async def test_register_query_param_disabled(self, service, mock_db, monkeypatch):
         """Query param auth disabled raises ValueError."""
@@ -2236,7 +2255,7 @@ class TestRegisterAgentEdgeCases:
                 auth_query_param_value=secret_val,
             )
             with patch("mcpgateway.services.tool_service.tool_service") as ts:
-                ts.create_tool_from_a2a_agent = AsyncMock(return_value=None)
+                ts.create_tool_from_a2a_agent = AsyncMock(return_value=MagicMock(id="tool-1"))
                 service.convert_agent_to_read = MagicMock(return_value=MagicMock())
                 await service.register_agent(mock_db, agent_data)
 
@@ -2276,7 +2295,7 @@ class TestRegisterAgentEdgeCases:
                 auth_query_param_value=123,
             )
             with patch("mcpgateway.services.tool_service.tool_service") as ts:
-                ts.create_tool_from_a2a_agent = AsyncMock(return_value=None)
+                ts.create_tool_from_a2a_agent = AsyncMock(return_value=MagicMock(id="tool-1"))
                 service.convert_agent_to_read = MagicMock(return_value=MagicMock())
                 await service.register_agent(mock_db, agent_data)
 
@@ -2313,7 +2332,7 @@ class TestRegisterAgentEdgeCases:
                 auth_query_param_value=None,
             )
             with patch("mcpgateway.services.tool_service.tool_service") as ts:
-                ts.create_tool_from_a2a_agent = AsyncMock(return_value=None)
+                ts.create_tool_from_a2a_agent = AsyncMock(return_value=MagicMock(id="tool-1"))
                 service.convert_agent_to_read = MagicMock(return_value=MagicMock())
                 await service.register_agent(mock_db, agent_data)
 

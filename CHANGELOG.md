@@ -13,6 +13,8 @@
 
 - **CEL sandbox rebuild no longer races the per-call timeout.** After a runaway expression gets its worker killed, the replacement pool now starts and warms its workers before taking the next call, as the pool already did at startup. The first call after a kill no longer spends its own budget on process creation, which made the recovery test flaky on loaded CI runners. The warm-up runs outside the pool's state lock, so a slow rebuild never delays shutdown or a concurrent timeout. Killing a worker no longer lets the executor fork a replacement mid-shutdown, which could leave an orphaned worker that wedged interpreter exit.
 
+- **A2A registration fails when the gateway cannot create the agent tool** - `POST /v1/a2a` previously returned 201 for an agent without a tool. No virtual server or MCP client could invoke that agent. The request now fails with HTTP 400, removes the agent, and writes a failed `create_a2a_agent` entry to the audit trail. Tool creation no longer binds an agent to a tool named `a2a_{slug}` that belongs to another team or owner. It fails with a name conflict. `PUT /v1/a2a/{agent_id}` creates the missing tool for an agent that has none, so an existing agent needs no delete and re-registration (#7604).
+
 =======
 
 - **Admin UI encodes user fields in HTML fragments** - The user edit form encodes the full name, email, and update URL. Team member and join request messages encode member emails and error text.
